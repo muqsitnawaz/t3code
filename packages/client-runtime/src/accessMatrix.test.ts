@@ -287,6 +287,40 @@ describe("access clients", () => {
     expect(read()).toEqual(["ready", 1, false]);
   });
 
+  it("tells two environments with the same name apart by their address", () => {
+    const presentation = (label: string, httpBaseUrl: string) =>
+      ({
+        entry: { enabled: true, target: { _tag: "PrimaryConnectionTarget", label, httpBaseUrl } },
+        connection: { phase: "connected" },
+        serverConfig: null,
+      }) as unknown as EnvironmentPresentation;
+    const grant = { authenticated: true, scopes: [] } as unknown as AuthSessionState;
+    const atom = createAccessEnvironmentsAtom({
+      presentationsAtom: Atom.make(
+        new Map([
+          [EnvironmentId.make("first"), presentation("devbox", "http://first.test")],
+          [EnvironmentId.make("second"), presentation("devbox", "http://second.test")],
+          [EnvironmentId.make("vps"), presentation("vps", "http://vps.test")],
+        ]),
+      ),
+      sessionStateAtom: () => Atom.make(AsyncResult.success(grant)),
+      accessChanges: () =>
+        Atom.make(
+          AsyncResult.success<AuthAccessStreamEvent, Error>({
+            version: 1,
+            revision: 1,
+            type: "snapshot",
+            payload: { pairingLinks: [], clientSessions: [] },
+          }),
+        ),
+    });
+    expect(
+      AtomRegistry.make()
+        .get(atom)
+        .map(({ label }) => label),
+    ).toEqual(["devbox · first.test", "devbox · second.test", "vps"]);
+  });
+
   it("does not take an environment's word for which key is this device's", () => {
     const environments = [
       environment("hostile", [session("mine", "ipad", { current: true })]),

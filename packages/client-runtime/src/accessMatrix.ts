@@ -20,7 +20,10 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { type M, msg, type Msg, part, plural } from "gt-i18n";
 
 import { toServerClock } from "./clock.ts";
-import type { EnvironmentPresentation } from "./connection/presentation.ts";
+import {
+  connectionCatalogDisplayUrl,
+  type EnvironmentPresentation,
+} from "./connection/presentation.ts";
 import { managedCapabilityDenial } from "./contractLabels.ts";
 import {
   type AccessClientSession,
@@ -36,11 +39,13 @@ import {
   revokesConnectDevices,
 } from "./environmentAccess.ts";
 import {
+  distinctEnvironmentLabel,
   type EnvironmentWriteOutcome,
   type MatrixEnvironment,
   type MatrixRow,
   type MatrixState,
   matrixStateLabel,
+  type NamedEnvironment,
   writeToEnvironments,
 } from "./environmentMatrix.ts";
 import { errorDisplayMessage } from "./errors/index.ts";
@@ -102,9 +107,18 @@ export function createAccessEnvironmentsAtom(
       return event?.type === "snapshot" ? environmentAccessLists(event.payload) : null;
     }).pipe(Atom.withLabel(`access-lists:${environmentId}`)),
   );
+  const named = (
+    environmentId: EnvironmentId,
+    { entry }: EnvironmentPresentation,
+  ): NamedEnvironment => ({
+    environmentId,
+    label: entry.target.label,
+    displayUrl: connectionCatalogDisplayUrl(entry),
+  });
   const environmentAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get): AccessEnvironment | null => {
-      const presentation = get(input.presentationsAtom).get(environmentId);
+      const presentations = get(input.presentationsAtom);
+      const presentation = presentations.get(environmentId);
       if (presentation === undefined || !presentation.entry.enabled) return null;
       const online = presentation.connection.phase === "connected";
       const config = presentation.serverConfig;
@@ -127,7 +141,13 @@ export function createAccessEnvironmentsAtom(
               : null;
       return {
         environmentId,
-        label: presentation.entry.target.label,
+        // Two machines can share a name; every part of Sharing & access tells them apart alike.
+        label: distinctEnvironmentLabel(
+          named(environmentId, presentation),
+          [...presentations].flatMap(([id, other]) =>
+            other.entry.enabled ? [named(id, other)] : [],
+          ),
+        ),
         machine: resolveEnvironmentMachineKind(config),
         online,
         read:

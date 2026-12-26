@@ -214,6 +214,59 @@ export function matrixColumnLabels(
   );
 }
 
+/** An environment's name, and what tells it from another one with the same name. */
+export interface NamedEnvironment {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  /** The address this client reaches it at; null through T3 Connect. */
+  readonly displayUrl: string | null;
+}
+
+/** The host of an environment's address, the whole address when it isn't a URL, or its ID. */
+export function environmentAddress(
+  environment: Pick<NamedEnvironment, "environmentId" | "displayUrl">,
+): string {
+  if (!environment.displayUrl) return environment.environmentId;
+  try {
+    return new URL(environment.displayUrl).host || environment.displayUrl;
+  } catch {
+    return environment.displayUrl;
+  }
+}
+
+/**
+ * The name, and a second part only while another environment shares it: the host, the whole
+ * address when the hosts match too, or the ID when even the addresses are the same.
+ */
+export function environmentLabels(
+  environment: NamedEnvironment,
+  environments: ReadonlyArray<NamedEnvironment>,
+): { readonly primary: string; readonly secondary: string } {
+  const duplicates = environments.filter(
+    (other) =>
+      other.environmentId !== environment.environmentId && other.label === environment.label,
+  );
+  const address = environmentAddress(environment);
+  const secondary = duplicates.some((other) => other.displayUrl === environment.displayUrl)
+    ? environment.environmentId
+    : duplicates.some((other) => environmentAddress(other) === address)
+      ? environment.displayUrl || environment.environmentId
+      : address;
+  return {
+    primary: environment.label,
+    secondary: duplicates.length ? secondary : "",
+  };
+}
+
+/** "devbox", or "devbox · first.test" while another environment is called devbox too. */
+export function distinctEnvironmentLabel(
+  environment: NamedEnvironment,
+  environments: ReadonlyArray<NamedEnvironment>,
+): string {
+  const { primary, secondary } = environmentLabels(environment, environments);
+  return secondary ? `${primary} · ${secondary}` : primary;
+}
+
 /** A plain row's trailing text: how many environments have it, or which one. */
 export function matrixCount(
   row: MatrixRow,
