@@ -512,11 +512,11 @@ def warm_bundle(phase):
     return False
 
 
-def start_metro():
+def start_metro(clear=False):
     env = {**os.environ, "APP_VARIANT": "development", "EXPO_NO_GIT_STATUS": "1", "CI": "1", "NODE_ENV": "development"}
-    logfile = open(os.path.join(DEBUG, "metro.log"), "w")
+    logfile = open(os.path.join(DEBUG, "metro.log"), "a")
     process = subprocess.Popen(
-        ["pnpm", "exec", "expo", "start", "--dev-client", "--scheme", SCHEME, "--port", str(METRO_PORT)],
+        ["pnpm", "exec", "expo", "start", "--dev-client", "--scheme", SCHEME, "--port", str(METRO_PORT), *(["--clear"] if clear else [])],
         cwd=os.path.join(REPO, "apps/mobile"), env=env, stdout=logfile, stderr=subprocess.STDOUT,
     )
     wait_port(METRO_PORT, "Metro", timeout=300)
@@ -570,6 +570,15 @@ def couldnt_check_states(phase, macbook, linux):
 
 
 def reach_couldnt_check(phase, macbook, linux):
+    # The note sits under a server's name only in the plain list, which a narrow screen gets.
+    shell("wm density 600")
+    try:
+        reach_couldnt_check_narrow(phase, macbook, linux)
+    finally:
+        shell("wm density reset")
+
+
+def reach_couldnt_check_narrow(phase, macbook, linux):
     launch_app()
     time.sleep(8)
     macbook.break_reads()
@@ -681,6 +690,11 @@ def main():
         for phase in ("before", "after"):
             if phase == "after":
                 use_catalog("after")
+                # Metro's watcher misses the rewrite on the runner; a cleared restart rebundles it.
+                metro.terminate()
+                metro.wait(timeout=60)
+                time.sleep(3)
+                metro = start_metro(clear=True)
                 for _ in range(12):
                     time.sleep(10)
                     if warm_bundle("after"):
