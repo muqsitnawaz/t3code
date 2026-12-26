@@ -411,7 +411,8 @@ def debug(name):
 
 def open_link(path):
     shell(f"am start -W -a android.intent.action.VIEW -d '{SCHEME}://{path}' {PKG}")
-    time.sleep(3)
+    time.sleep(4)
+    dismiss_dev_menu()
 
 
 def launch_app():
@@ -420,16 +421,30 @@ def launch_app():
     metro = urllib.parse.quote(f"http://127.0.0.1:{METRO_PORT}", safe="")
     shell(
         "am start -W -a android.intent.action.VIEW -d "
-        f"'{SCHEME}://expo-development-client/?url={metro}&disableOnboarding=1' {PKG}"
+        f"'{SCHEME}://expo-development-client/?url={metro}&disableOnboarding=1&disableFab=1&disableAutoLaunch=1' {PKG}"
     )
     deadline = time.time() + 300
     while time.time() < deadline:
         time.sleep(4)
-        joined = screen_text(dump_ui())
-        if joined and not any(word in joined for word in ("Bundling", "Loading from", "Downloading", "Connecting to")):
+        dismiss_dev_menu()
+        texts = [t for t in node_texts(dump_ui()) if t not in ("Tools",)]
+        joined = "\n".join(texts)
+        if len(texts) >= 3 and not any(word in joined for word in ("Bundling", "Loading from", "Downloading", "Connecting to")):
             break
-    time.sleep(6)
+    time.sleep(4)
+    dismiss_dev_menu()
     debug("launched")
+
+
+def dismiss_dev_menu():
+    root = dump_ui()
+    if root is not None and "Runtime version" in screen_text(root):
+        point = find(root, r"Close")
+        if point:
+            tap(point)
+        else:
+            shell("input keyevent 4")
+        time.sleep(2)
 
 
 def set_device_locale():
