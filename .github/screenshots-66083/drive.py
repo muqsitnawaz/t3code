@@ -280,6 +280,8 @@ class Environment:
         secrets = os.path.join(self.userdata, "secrets")
         os.makedirs(secrets, exist_ok=True)
         path = os.path.join(secrets, SECRET_NAME + ".bin")
+        if os.path.exists(path):
+            os.chmod(path, 0o600)
         with open(path, "w") as handle:
             handle.write("unused")
         os.chmod(path, 0)
@@ -331,12 +333,13 @@ def screen_text(root):
     return "\n".join(node_texts(root))
 
 
-def find(root, pattern, attrs=("content-desc", "text")):
+def find(root, pattern, attrs=("content-desc", "text"), last=False):
     if root is None:
         return None
     regex = re.compile(pattern)
     for attr in attrs:
-        for node in root.iter("node"):
+        nodes = list(root.iter("node"))
+        for node in reversed(nodes) if last else nodes:
             value = (node.get(attr) or "").strip()
             if value and regex.fullmatch(value):
                 match = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds", ""))
@@ -558,6 +561,15 @@ def remove_states(phase):
 
 
 def couldnt_check_states(phase, macbook, linux):
+    try:
+        reach_couldnt_check(phase, macbook, linux)
+    finally:
+        macbook.repair_reads()
+        linux.repair_reads()
+        time.sleep(5)
+
+
+def reach_couldnt_check(phase, macbook, linux):
     launch_app()
     time.sleep(8)
     macbook.break_reads()
@@ -571,9 +583,6 @@ def couldnt_check_states(phase, macbook, linux):
         time.sleep(3)
         open_tools()
     capture(phase, "couldnt-check-2env")
-    macbook.repair_reads()
-    linux.repair_reads()
-    time.sleep(5)
 
 
 def gateway_off_states(phase, macbook, linux):
@@ -612,7 +621,15 @@ def pair(environment):
     time.sleep(3)
     debug(f"pair-form-{environment.label}")
     try:
-        tap_text(r"Add environment", timeout=60, attrs=("content-desc",))
+        # The sheet's header button is the last "Add environment" in the tree; Home's sits behind it.
+        point, _ = wait_for(r"Add environment", 60, attrs=("content-desc",))
+        tap(find(dump_ui(), r"Add environment", ("content-desc",), last=True) or point)
+        time.sleep(10)
+        if environment.label not in screen_text(wait_text(environment.label, 20)):
+            open_link("settings/environments")
+            time.sleep(3)
+        if environment.label not in screen_text(dump_ui()):
+            raise RuntimeError("not paired after the form's button")
     except RuntimeError as error:
         # The form's own submit is the header button; if the tree hides it, the dev pairing link
         # runs the same pairEnvironment call.
@@ -664,8 +681,10 @@ def main():
         for phase in ("before", "after"):
             if phase == "after":
                 use_catalog("after")
-                time.sleep(3)
-                warm_bundle("after")
+                for _ in range(12):
+                    time.sleep(10)
+                    if warm_bundle("after"):
+                        break
             guarded(f"{phase}-remove", lambda: remove_states(phase))
             guarded(f"{phase}-couldnt-check", lambda: couldnt_check_states(phase, macbook, linux))
             guarded(f"{phase}-gateway-off", lambda: gateway_off_states(phase, macbook, linux))
