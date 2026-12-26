@@ -383,26 +383,33 @@ const make = Effect.gen(function* () {
       } as const;
     }
     const matchesById = new Map<ProjectId, ThreadHandoffProjectChoice>();
+    const archivedIds = new Set<ProjectId>();
     let cursor: number | null = 0;
     while (cursor !== null) {
       const page: {
         readonly projects: ReadonlyArray<
           ThreadHandoffProjectChoice & {
             readonly repositoryIdentity?: { readonly canonicalKey: string } | null | undefined;
+            readonly archivedAt?: string | null | undefined;
           }
         >;
         readonly nextCursor: number | null;
       } = yield* forwarding
         .call(scope, ProjectToolkit.tools.t3_project_list, environmentId, { limit: 100, cursor })
         .pipe(Effect.mapError(fromRemote));
-      for (const { id, title, workspaceRoot, repositoryIdentity } of page.projects) {
+      for (const { id, title, workspaceRoot, repositoryIdentity, archivedAt } of page.projects) {
         if (repositoryIdentity?.canonicalKey === key) {
           matchesById.set(id, { id, title, workspaceRoot });
+          if (archivedAt != null) archivedIds.add(id);
         }
       }
       cursor = page.nextCursor;
     }
-    const matches = [...matchesById.values()];
+    // An archived clone is a copy the user set aside: the thread goes to the active one, and the
+    // archived ones are offered only when no match is still active.
+    const allMatches = [...matchesById.values()];
+    const activeMatches = allMatches.filter((project) => !archivedIds.has(project.id));
+    const matches = activeMatches.length > 0 ? activeMatches : allMatches;
     if (matches.length === 1) return { projectId: matches[0]!.id, reason: null } as const;
     return {
       projectId: null,

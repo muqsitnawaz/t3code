@@ -172,6 +172,26 @@ const seedProjects = (projects: ReadonlyArray<Project>) =>
           },
         }),
       );
+      for (const [index, project] of projects.entries()) {
+        if (!project.archivedAt) continue;
+        yield* store.apply({
+          sequence: projects.length + index + 1,
+          eventId: EventId.make(`archive-project:${project.id}`),
+          aggregateKind: "project",
+          aggregateId: project.id,
+          occurredAt: project.archivedAt,
+          commandId: null,
+          causationEventId: null,
+          correlationId: null,
+          metadata: {},
+          type: "project.meta-updated",
+          payload: {
+            projectId: project.id,
+            archivedAt: project.archivedAt,
+            updatedAt: project.archivedAt,
+          },
+        });
+      }
     }),
   ).pipe(Layer.provide(ProjectStore.layer));
 
@@ -506,6 +526,33 @@ const idle = (orchestrator: Orchestrator.OrchestratorV2["Service"], id: ThreadId
         (run) => !["queued", "starting", "running", "waiting", "preparing"].includes(run.status),
       ),
   );
+
+// regression: #66560 an archived clone of the repository made the destination ask which project to use
+it.live("picks the only active project there over an archived clone of the same repository", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo, origin, forgeUrl } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const old = path.join(root, "old");
+      yield* git(root, ["clone", "--quiet", origin, old]);
+      yield* git(old, ["remote", "set-url", "origin", forgeUrl]);
+      yield* git(old, ["config", `url.${origin}.insteadOf`, forgeUrl]);
+      const active = projectAt("project:box", boxRepo);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns, [
+        active,
+        { ...projectAt("project:old", old), title: "old", archivedAt: active.updatedAt },
+      ]);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* createThread(a, laptopRepo);
+
+      expect((yield* a.handoff.options(threadId)).options).toEqual([
+        { environmentId: box.environmentId, label: "Box", projectId: "project:box", reason: null },
+      ]);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
 
 it.live("finishes the original thread move after disconnecting during packaging", () =>
   Effect.scoped(
