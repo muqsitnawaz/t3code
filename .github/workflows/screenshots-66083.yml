@@ -109,7 +109,7 @@ jobs:
           cores: 3
           ram-size: 3072M
           disk-size: 6000M
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -change-locale de-DE
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           disable-animations: true
           script: python3 .github/screenshots-66083/drive.py
 
