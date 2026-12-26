@@ -23,7 +23,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     env:
-      NODE_OPTIONS: --max-old-space-size=8192
+      NODE_OPTIONS: --max-old-space-size=4096
       SHOT_STATES: ${{ inputs.states }}
     steps:
       - name: Free disk space
@@ -67,8 +67,9 @@ jobs:
       - name: Setup Gradle cache
         uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
 
-      - name: Cache the Android dev client
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore the Android dev client
+        id: client-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/t3code/native-clients/artifacts
           key: t3-dev-client-android-x86_64-${{ hashFiles('pnpm-lock.yaml', 'apps/mobile/app.config.ts', 'apps/mobile/package.json', 'patches/**') }}
@@ -77,7 +78,19 @@ jobs:
         env:
           T3_NATIVE_CLIENT_BUILD: local
           T3_NATIVE_CLIENT_CACHE: "off"
-        run: node scripts/mobile-native-client.ts ensure android --prepare --abi x86_64
+        run: |
+          node scripts/mobile-native-client.ts ensure android --prepare --abi x86_64
+          # The emulator needs the memory the build daemons keep.
+          if [ -x apps/mobile/android/gradlew ]; then (cd apps/mobile/android && ./gradlew --stop); fi
+          pkill -f KotlinCompileDaemon || true
+          free -m
+
+      - name: Save the Android dev client
+        if: steps.client-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/t3code/native-clients/artifacts
+          key: ${{ steps.client-cache.outputs.cache-primary-key }}
 
       - name: Enable KVM
         run: |
@@ -93,8 +106,8 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_7
-          cores: 4
-          ram-size: 4096M
+          cores: 3
+          ram-size: 3072M
           disk-size: 6000M
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -change-locale de-DE
           disable-animations: true

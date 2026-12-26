@@ -65,6 +65,8 @@ EXPECTED = {
 
 RESULTS = []
 step_counter = [0]
+STARTED = time.time()
+DEADLINE_S = 70 * 60
 
 
 def log(*parts):
@@ -345,14 +347,23 @@ def find(root, pattern, attrs=("content-desc", "text")):
     return None
 
 
-def wait_for(pattern, timeout=60, name=None, attrs=("content-desc", "text")):
+def swipe_up():
+    shell("input swipe 540 1700 540 700 400")
+    time.sleep(1.5)
+
+
+def wait_for(pattern, timeout=60, name=None, attrs=("content-desc", "text"), scroll=False):
     deadline = time.time() + timeout
     root = None
+    attempts = 0
     while time.time() < deadline:
         root = dump_ui()
         point = find(root, pattern, attrs)
         if point:
             return point, root
+        attempts += 1
+        if scroll and attempts % 3 == 0:
+            swipe_up()
         time.sleep(1.5)
     debug(name or "missing")
     raise RuntimeError(f"'{pattern}' not on screen. Visible: {node_texts(root)[:80]}")
@@ -373,8 +384,8 @@ def tap(point):
     shell(f"input tap {point[0]} {point[1]}")
 
 
-def tap_text(pattern, timeout=60, attrs=("content-desc", "text")):
-    point, _ = wait_for(pattern, timeout, attrs=attrs)
+def tap_text(pattern, timeout=60, attrs=("content-desc", "text"), scroll=False):
+    point, _ = wait_for(pattern, timeout, attrs=attrs, scroll=scroll)
     tap(point)
     time.sleep(1.5)
 
@@ -501,6 +512,10 @@ def capture(phase, state):
     expected = EXPECTED[phase][state]
     root = wait_text(expected, timeout=40)
     visible = expected in screen_text(root)
+    if not visible:
+        swipe_up()
+        root = wait_text(expected, timeout=10)
+        visible = expected in screen_text(root)
     name = f"{phase}-{state}.png"
     screencap(os.path.join(OUT, name))
     dump_ui(f"final-{phase}-{state}")
@@ -521,7 +536,7 @@ def remove_states(phase):
         launch_app()
         open_tools()
         tap_text(server)
-        tap_text(r"Server entfernen", timeout=40)
+        tap_text(r"Server entfernen", timeout=40, scroll=True)
         time.sleep(2)
         capture(phase, state)
         tap_text(r"(?i)abbrechen", timeout=20)
@@ -564,6 +579,10 @@ def gateway_off_states(phase, macbook, linux):
 def guarded(label, action):
     if ONLY and not any(label.endswith(state) for state in ONLY):
         return
+    if time.time() - STARTED > DEADLINE_S:
+        log(f"STATE SKIPPED {label}: past the run's time limit")
+        RESULTS.append({"state": label, "error": "skipped: time limit"})
+        return
     try:
         action()
     except Exception as error:  # noqa: BLE001 - one state failing must not hide the others
@@ -577,7 +596,13 @@ def pair(environment):
     open_link(f"connections/new?mode=direct&pairingUrl={pairing}")
     time.sleep(3)
     debug(f"pair-form-{environment.label}")
-    tap_text(r"Add environment", timeout=60, attrs=("content-desc",))
+    try:
+        tap_text(r"Add environment", timeout=60, attrs=("content-desc",))
+    except RuntimeError as error:
+        # The form's own submit is the header button; if the tree hides it, the dev pairing link
+        # runs the same pairEnvironment call.
+        log(f"pairing form button not found ({error}); using the autoConnect link")
+        open_link(f"connections/new?mode=direct&autoConnect=1&pairingUrl={pairing}")
     time.sleep(10)
     debug(f"paired-{environment.label}")
 
@@ -587,11 +612,7 @@ def main():
         os.makedirs(directory, exist_ok=True)
     start_docs_server()
     use_catalog("before")
-    macbook = Environment("MacBook")
-    linux = Environment("Linux")
-    macbook.start()
-    linux.start()
-
+    log("memory:\n" + run(["free", "-m"]))
     set_device_locale()
     install = run(
         ["node", "scripts/mobile-native-client.ts", "ensure", "android", SERIAL],
@@ -603,10 +624,16 @@ def main():
     shell(f"pm grant {PKG} android.permission.POST_NOTIFICATIONS", check=False)
     disable_dev_menu_gestures()
     adb("reverse", f"tcp:{METRO_PORT}", f"tcp:{METRO_PORT}")
+    log("memory:\n" + run(["free", "-m"]))
+    macbook = Environment("MacBook")
+    linux = Environment("Linux")
+    macbook.start()
+    linux.start()
 
     metro = start_metro()
     try:
         warm_bundle("before")
+        log("memory:\n" + run(["free", "-m"]))
         launch_app()
         for environment in (macbook, linux):
             pair(environment)
