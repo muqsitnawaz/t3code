@@ -227,6 +227,8 @@ def wait_for(pattern, timeout=60, name=None, attrs=("content-desc", "text"), scr
     attempts = 0
     while time.time() < deadline:
         root = dump_ui()
+        if dismiss_system_dialog(root):
+            continue
         point = find(root, pattern, attrs)
         if point:
             return point, root
@@ -243,6 +245,8 @@ def wait_text(substring, timeout=45):
     root = None
     while time.time() < deadline:
         root = dump_ui()
+        if dismiss_system_dialog(root):
+            continue
         if substring in screen_text(root):
             return root
         time.sleep(1.5)
@@ -305,8 +309,22 @@ def launch_app():
     debug("launched")
 
 
+def dismiss_system_dialog(root):
+    """Closes an "isn't responding" dialog (the launcher on a busy runner); True if one was up."""
+    if root is None or "isn't responding" not in screen_text(root):
+        return False
+    point = find(root, r"Close app") or find(root, r"Wait")
+    log("dismissing:", [t for t in node_texts(root) if "responding" in t])
+    if point:
+        tap(point)
+    time.sleep(2)
+    return True
+
+
 def dismiss_dev_menu():
     root = dump_ui()
+    if dismiss_system_dialog(root):
+        root = dump_ui()
     if root is not None and "Runtime version" in screen_text(root):
         point = find(root, r"Close")
         if point:
@@ -449,9 +467,24 @@ def pair(environment):
     debug(f"paired-{environment.label}")
 
 
+def settle_device():
+    for _ in range(90):
+        if shell("getprop sys.boot_completed", check=False).strip() == "1":
+            break
+        time.sleep(2)
+    # The launcher is slow to answer right after boot on the runner; clear its dialogs first.
+    deadline = time.time() + 120
+    quiet = 0
+    while time.time() < deadline and quiet < 3:
+        quiet = 0 if dismiss_system_dialog(dump_ui()) else quiet + 1
+        time.sleep(5)
+    shell("input keyevent 3", check=False)
+
+
 def main():
     for directory in (OUT, DEBUG):
         os.makedirs(directory, exist_ok=True)
+    settle_device()
     install = run(
         ["node", "scripts/mobile-native-client.ts", "ensure", "android", SERIAL],
         env={**os.environ, "T3_NATIVE_CLIENT_BUILD": "local", "T3_NATIVE_CLIENT_CACHE": "off"},
