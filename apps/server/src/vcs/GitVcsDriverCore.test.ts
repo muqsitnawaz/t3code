@@ -5600,6 +5600,13 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           insertions: 3,
           deletions: 1,
         });
+        // Untracked files count their lines for the commit dialog; a nested repository has none.
+        assert.deepStrictEqual(status.workingTree.files, [
+          { path: "committed/", insertions: 0, deletions: 0 },
+          { path: "README.md", insertions: 1, deletions: 1 },
+          { path: "scaffold/", insertions: 0, deletions: 0 },
+          { path: "untracked.txt", insertions: 1, deletions: 0 },
+        ]);
       }),
     );
 

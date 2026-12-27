@@ -5620,11 +5620,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
     let insertions = 0;
     let deletions = 0;
-    const files = Array.from(fileStatMap.entries()).map(([filePath, stat]) => {
+    for (const stat of fileStatMap.values()) {
       insertions += stat.insertions;
       deletions += stat.deletions;
-      return { path: filePath, insertions: stat.insertions, deletions: stat.deletions };
-    });
+    }
 
     const isDefaultBranch = isDefaultRefName(refName, defaultBranch);
     const needsFallbackAhead = includeDivergence && !upstreamRef && refName !== null;
@@ -5646,7 +5645,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ),
             Effect.orElseSucceed(() => WORKSPACE_GIT_HARDENED_CONFIG_ARGS),
           );
-    const [baseAheadCount, branchChanges] = yield* Effect.all(
+    const [baseAheadCount, branchTotals] = yield* Effect.all(
       [
         refName !== null && (needsFallbackAhead || needsAheadOfDefault)
           ? computeAheadCountAgainstBase(cwd, refName).pipe(Effect.orElseSucceed(() => 0))
@@ -5679,6 +5678,26 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       aheadOfDefaultCount = baseAheadCount;
     }
 
+    // HEAD's numstat skips untracked files; the Changes diff counted them in a temporary index.
+    // Status may list a directory for several untracked files, so its entry takes their sum.
+    const { untrackedFiles, ...branchChanges } = branchTotals ?? {};
+    for (const root of untrackedRoots) {
+      const stat = { insertions: 0, deletions: 0 };
+      for (const file of untrackedFiles ?? []) {
+        if (file.path !== root && !(root.endsWith("/") && file.path.startsWith(root))) continue;
+        stat.insertions += file.additions;
+        stat.deletions += file.deletions;
+      }
+      if (stat.insertions === 0 && stat.deletions === 0) continue;
+      fileStatMap.set(root, stat);
+      insertions += stat.insertions;
+      deletions += stat.deletions;
+    }
+    const files = Array.from(fileStatMap.entries()).map(([filePath, stat]) => ({
+      path: filePath,
+      insertions: stat.insertions,
+      deletions: stat.deletions,
+    }));
     for (const filePath of changedFilesWithoutNumstat) {
       if (fileStatMap.has(filePath)) continue;
       files.push({ path: filePath, insertions: 0, deletions: 0 });
@@ -5699,7 +5718,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         insertions,
         deletions,
       },
-      ...(branchChanges ? { branchChanges } : {}),
+      ...("baseRef" in branchChanges ? { branchChanges } : {}),
       hasUpstream: upstreamRef !== null,
       aheadCount,
       behindCount,
@@ -8112,12 +8131,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
     let insertions = 0;
     let deletions = 0;
-    for (const file of parseReviewNumstatWithMeta(result.stdout).files) {
+    const { files } = parseReviewNumstatWithMeta(result.stdout);
+    for (const file of files) {
       insertions += file.additions;
       deletions += file.deletions;
     }
     if ("refresh" in untracked && untracked.refresh) yield* Fiber.await(untracked.refresh);
-    return { baseRef, insertions, deletions };
+    return {
+      baseRef,
+      insertions,
+      deletions,
+      ...(untracked.env === undefined ? {} : { untrackedFiles: files }),
+    };
   }, Effect.scoped);
 
   const reviewCommitError = (cwd: string, detail: string) =>
