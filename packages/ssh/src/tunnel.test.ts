@@ -1090,7 +1090,10 @@ server.listen(Number(flag("--port") ?? 0), host, () => {
       Effect.orElseSucceed(() => false),
     );
 
-  const prepare = (staleId: (typeof staleIds)[number]) =>
+  const prepare = (
+    staleId: (typeof staleIds)[number],
+    remoteEnv: (home: string) => Record<string, string> = () => ({}),
+  ) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const realSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -1114,7 +1117,7 @@ server.listen(Number(flag("--port") ?? 0), host, () => {
         return realSpawner.spawn(
           ChildProcess.make("setsid", ["-w", ...remoteArgs], {
             ...command.options,
-            env: { PATH: process.env.PATH ?? "", HOME: home },
+            env: { PATH: process.env.PATH ?? "", HOME: home, ...remoteEnv(home) },
             extendEnv: false,
           }),
         );
@@ -1223,6 +1226,59 @@ server.listen(Number(flag("--port") ?? 0), host, () => {
       assert.equal(result.remoteServerKind, "external");
       assert.equal(result.remotePort, externalPort);
       assert.equal(result.remoteHost, "::1");
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  // A service run from a custom T3CODE_HOME keeps its runtime file there; a launch that
+  // only looks in ~/.t3 starts a second server with its own environment ID.
+  it.live("adopts the running server of a host whose T3CODE_HOME is not ~/.t3", () =>
+    Effect.gen(function* () {
+      const { fs, home, fakeServer, sshAsLocalShell } = yield* prepare(
+        "an unrelated process",
+        (home) => ({ T3CODE_HOME: `${home}/fast-ssd/.t3` }),
+      );
+      const realSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const external = yield* realSpawner.spawn(
+        ChildProcess.make("node", [
+          fakeServer,
+          "--port",
+          "0",
+          "--base-dir",
+          `${home}/fast-ssd/.t3`,
+        ]),
+      );
+      const externalPort = Number(
+        Option.getOrThrow(
+          yield* external.stdout.pipe(Stream.decodeText(), Stream.splitLines, Stream.runHead),
+        ),
+      );
+
+      const result = yield* SshTunnel.launchOrReuseRemoteServer(target, undefined, {
+        nodeScriptPath: fakeServer,
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, sshAsLocalShell));
+      if (result.remoteServerKind === "managed") {
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            try {
+              process.kill(
+                Number(
+                  JSON.parse(
+                    NodeFS.readFileSync(`${home}/.t3/userdata/server-runtime.json`, "utf8"),
+                  ).pid,
+                ),
+                "SIGKILL",
+              );
+            } catch {}
+          }),
+        );
+      }
+
+      assert.equal(result.remoteServerKind, "external");
+      assert.equal(result.remotePort, externalPort);
+      assert.isFalse(
+        yield* fs.exists(`${home}/.t3/userdata`),
+        "a second server was started in ~/.t3",
+      );
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
