@@ -275,6 +275,7 @@ import {
   deriveCenteredContentHorizontalPadding,
   deriveThreadWorkLogSizing,
   type LayoutVariant,
+  workLogRowWraps,
 } from "../../lib/layout";
 import { resolveNativeMarkdownTypography } from "../../lib/appearancePreferences";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
@@ -5333,7 +5334,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               );
         }
         return entry.activities.some(
-          (activity) => activity.prominent || expandedWorkRows[activity.id],
+          (activity) =>
+            activity.prominent || expandedWorkRows[activity.id] || workLogRowWraps(activity),
         )
           ? undefined
           : collapsedWorkLogHeight(entry.activities, entry.continuesWorkLog);

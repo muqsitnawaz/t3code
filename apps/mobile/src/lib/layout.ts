@@ -1,3 +1,5 @@
+import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
+import type { ThreadFeedActivity } from "@t3tools/client-runtime/work-log/thread-feed";
 import { scaledTypographyLineHeight } from "./appearancePreferences";
 import { MOBILE_TYPOGRAPHY } from "./typography";
 import type { NativeLayoutMetrics } from "./reserved-regions";
@@ -62,6 +64,13 @@ export function deriveThreadWorkLogSizing(input: {
         ? THREAD_WORK_ROW_MIN_HEIGHT
         : undefined,
   };
+}
+
+// A completion notice linked to a child thread wraps (thread-work-log.tsx), so the list
+// measures that row instead of reserving a single line for it.
+export function workLogRowWraps(activity: ThreadFeedActivity): boolean {
+  const item = activity.projectedItem.item;
+  return item.type === "notification" && notificationChildThreadId(item.source) !== undefined;
 }
 
 const AUXILIARY_PANE_MIN_WIDTH = 260;

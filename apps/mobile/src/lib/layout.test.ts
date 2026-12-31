@@ -1,6 +1,13 @@
+import type { OrchestrationV2NotificationSource } from "@t3tools/contracts/orchestrationV2";
+import type { ThreadFeedActivity } from "@t3tools/client-runtime/work-log/thread-feed";
 import { describe, expect, it } from "vite-plus/test";
 
-import { deriveLayout, deriveWorkspacePaneLayout, nativeInspectorColumnWidth } from "./layout";
+import {
+  deriveLayout,
+  deriveWorkspacePaneLayout,
+  nativeInspectorColumnWidth,
+  workLogRowWraps,
+} from "./layout";
 
 describe("native workspace sizing", () => {
   it.each([
@@ -96,4 +103,35 @@ describe("deriveWorkspacePaneLayout", () => {
       }
     },
   );
+});
+
+describe("workLogRowWraps", () => {
+  const notification = (source: OrchestrationV2NotificationSource) =>
+    ({
+      projectedItem: { item: { type: "notification", source } },
+    }) as unknown as ThreadFeedActivity;
+
+  it("measures completion notices linked to a child thread, which wrap", () => {
+    expect(
+      workLogRowWraps(
+        notification({
+          kind: "delegated_task",
+          taskIds: [],
+          childThreadId: "thread-child" as never,
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      workLogRowWraps(notification({ kind: "subagent", childThreadId: "thread-child" as never })),
+    ).toBe(true);
+  });
+
+  it("keeps single-line rows at their fixed height", () => {
+    expect(workLogRowWraps(notification({ kind: "delegated_task", taskIds: [] }))).toBe(false);
+    expect(
+      workLogRowWraps({
+        projectedItem: { item: { type: "command", summary: "ls" } },
+      } as unknown as ThreadFeedActivity),
+    ).toBe(false);
+  });
 });

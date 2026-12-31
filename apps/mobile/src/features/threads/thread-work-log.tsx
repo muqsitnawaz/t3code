@@ -85,7 +85,11 @@ import { BrowserAppIcon } from "./BrowserAppIcon";
 import { useAppActive, useReduceMotionEnabled } from "../../lib/appState";
 import { cn } from "../../lib/cn";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
-import { THREAD_WORK_ROW_MIN_HEIGHT, type deriveThreadWorkLogSizing } from "../../lib/layout";
+import {
+  THREAD_WORK_ROW_MIN_HEIGHT,
+  type deriveThreadWorkLogSizing,
+  workLogRowWraps,
+} from "../../lib/layout";
 import {
   formatItemFullDetail,
   formatLiveThoughtPreview,
@@ -913,7 +917,9 @@ function ThreadWorkGroupList(props: {
     };
   }, [handleMetricsChange]);
   const getFixedItemSize = (row: ThreadFeedActivity, index: number) =>
-    props.expandedRows[row.id] || props.rowSizing.fixedRowHeight === undefined
+    props.expandedRows[row.id] ||
+    workLogRowWraps(row) ||
+    props.rowSizing.fixedRowHeight === undefined
       ? heightsFixed
         ? initialHeights.get(row.id)
         : undefined
