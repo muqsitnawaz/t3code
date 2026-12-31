@@ -421,3 +421,28 @@ it("opens a workflow member's tooltip on hover after the member gets a thread", 
   // The row shows the title too; the tooltip repeats it.
   await expect.element(page.getByText("Check the links").nth(1)).toBeVisible();
 });
+
+it("closes a shared tooltip when the wheel turns over it, so the list behind can scroll", async () => {
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <div className="p-20">
+        <SharedTooltipTrigger label="Snooze thread" render={<button type="button" />}>
+          Snooze
+        </SharedTooltipTrigger>
+      </div>
+    </SharedTooltipProvider>,
+  );
+
+  await userEvent.hover(screen.getByRole("button", { name: "Snooze" }));
+  const popup = page.getByText("Snooze thread");
+  await expect.element(popup).toBeVisible();
+  await userEvent.hover(popup);
+  await expect.element(popup).toBeVisible();
+
+  await act(() => {
+    popup
+      .element()
+      .dispatchEvent(new WheelEvent("wheel", { deltaY: 120, bubbles: true, cancelable: true }));
+  });
+  await expect.element(popup).not.toBeInTheDocument();
+});

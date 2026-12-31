@@ -413,6 +413,9 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
             instantPosition={state.instant}
             className={cn("pointer-events-auto", state.className)}
             onMouseEnter={() => api.holdOpen()}
+            // The popup takes the pointer, so a wheel over it scrolls nothing. Close it; the next
+            // notch reaches the list behind it.
+            onWheel={() => api.dismiss(state.anchor)}
             onMouseLeave={(event) => {
               const next = event.relatedTarget;
               if (next instanceof Node && state.anchor.contains(next)) return;
