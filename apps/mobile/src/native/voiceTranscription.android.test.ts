@@ -48,9 +48,11 @@ it.each([false, true])(
 );
 
 it.each([
-  ["preparation", "storage", /disk|storage|space/i],
-  ["transcription", "storage", /disk|storage|space/i],
-] as const)("preserves an actionable %s error: %s", async (phase, code, expected) => {
+  ["preparation", "storage", /disk|storage|space/i, undefined],
+  ["transcription", "storage", /disk|storage|space/i, undefined],
+  // The silence note clears on its own only while the state still says no speech was heard.
+  ["transcription", "no-speech", /no speech/i, "no-speech"],
+] as const)("preserves an actionable %s error: %s", async (phase, code, expected, errorCode) => {
   vi.resetAllMocks();
   resetVoiceInputGlobalsForTests();
   mocks.checkAvailability.mockResolvedValue(true);
@@ -87,7 +89,11 @@ it.each([
   await controller.start();
   if (phase === "transcription") await controller.stop();
 
-  expect(controller.currentState).toMatchObject({ phase: "error", errorAction: "retry" });
+  expect(controller.currentState).toMatchObject({
+    phase: "error",
+    errorAction: "retry",
+    ...(errorCode === undefined ? {} : { errorCode }),
+  });
   expect(commit).not.toHaveBeenCalled();
   expect(draft.text).toBe("Preserved draft.");
   expect(controller.currentState.error).toMatch(expected);

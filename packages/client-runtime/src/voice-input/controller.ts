@@ -390,8 +390,9 @@ function transcriptionFailure(error: unknown): VoiceInputFailure {
   }
   if (isVoiceTranscriptionError(error)) {
     const failure = messageFromError(error);
-    return error.code === "transcription-failed"
-      ? { ...failure, code: "transcription-failed" }
+    // A recognizer that heard nothing is the timed silence note, not a failure to retry.
+    return error.code === "transcription-failed" || error.code === "no-speech"
+      ? { ...failure, code: error.code }
       : failure;
   }
   return {
