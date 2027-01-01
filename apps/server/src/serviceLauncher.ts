@@ -74,6 +74,8 @@ const LOCK_ATTEMPTS = 240;
 // Match contracts' SERVER_EXIT_CODE_STATE_DIR_OWNED without depending on Effect.
 const STATE_DIR_OWNED_EXIT_CODE = 78;
 const STATE_DIR_OWNER_POLL_MS = 30_000;
+// Match contracts' DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE without depending on Effect.
+const DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE = "desktop-update-in-progress";
 
 type TerminalStatus = "committed" | "rolled-back" | "failed";
 type ChildRole = "active" | "trial";
@@ -1513,6 +1515,32 @@ export async function waitForServiceLauncherExit(
   }
 }
 
+/**
+ * Whether the desktop app has marked this T3 home as mid-update. It frees the home while its
+ * installer runs and claims it again on reopening, so the home is spoken for until the marker
+ * expires. Same reading as the SSH launch script's wait.
+ */
+async function desktopUpdateInProgress(baseDir: string): Promise<boolean> {
+  let record: unknown;
+  try {
+    record = JSON.parse(
+      await NodeFSP.readFile(
+        NodePath.join(baseDir, "runtime", DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE),
+        "utf8",
+      ),
+    );
+  } catch {
+    return false;
+  }
+  if (typeof record !== "object" || record === null) return false;
+  const startedAt = "startedAt" in record ? record.startedAt : undefined;
+  const expiresAt = "expiresAt" in record ? record.expiresAt : undefined;
+  if (typeof startedAt !== "number" || typeof expiresAt !== "number") return false;
+  // oxlint-disable-next-line effecttsgo/global-date -- the marker holds epoch millis the desktop app wrote; the launcher has no Effect runtime.
+  const now = Date.now();
+  return startedAt <= now && expiresAt > now && expiresAt > startedAt;
+}
+
 // Mirror acquireServerOwnership: the lock, then a live pre-lock server-runtime.json owner;
 // leave other failures for server startup to report.
 export async function stateDirOwned(baseDir: string): Promise<boolean> {
@@ -1580,6 +1608,7 @@ export class Launcher {
   readonly #environment: Readonly<NodeJS.ProcessEnv>;
   readonly #stateDirOwnerPollMs: number;
   #stateDirFreeProbes = 0;
+  #updateWaitLogged = false;
   readonly #output: number | undefined;
   readonly #writeLog: ((line: string) => void) | undefined;
   readonly #onChildSpawn: ((child: NodeChildProcess.ChildProcess) => void) | undefined;
@@ -2287,7 +2316,20 @@ export class Launcher {
       return;
     }
     if (this.#timer === undefined || this.#child !== null) return;
-    const owned = await stateDirOwned(this.#baseDir);
+    let owned = await stateDirOwned(this.#baseDir);
+    // A desktop update frees the home for as long as its installer takes; the updated app expects
+    // it back.
+    if (!owned && (await desktopUpdateInProgress(this.#baseDir))) {
+      owned = true;
+      if (!this.#updateWaitLogged) {
+        this.#updateWaitLogged = true;
+        this.#log(
+          "[service-launcher] The desktop app is installing an update. Waiting for it to reopen.\n",
+        );
+      }
+    } else {
+      this.#updateWaitLogged = false;
+    }
     // A stop during the probe clears the timer.
     if (this.#timer === undefined) return;
     // A relaunching desktop app frees the home for a few seconds; leave it that gap.

@@ -683,7 +683,7 @@ process.exit(0);
       }),
   );
 
-  it.effect("waits without exiting and restarts once the other owner releases the T3 home", () =>
+  it.effect("waits out a desktop update before reclaiming the T3 home", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -713,6 +713,7 @@ process.exit(0);
       otherOwner.exec("BEGIN EXCLUSIVE;");
       const refused = Promise.withResolvers<void>();
       const owned = Promise.withResolvers<void>();
+      const logLines: Array<(line: string) => void> = [];
       let spawnCount = 0;
       const launcher = new Launcher(
         root,
@@ -721,6 +722,7 @@ process.exit(0);
           stateDirOwnerPollMs: 10,
           writeLog: (line) => {
             if (line.includes("owns this T3 home")) refused.resolve();
+            for (const watch of logLines) watch(line);
           },
           onChildSpawn: (child) => {
             spawnCount += 1;
@@ -736,7 +738,29 @@ process.exit(0);
       assert.isFalse(completed);
       // An idle launcher must not make an SSH launch wait for a server it is not starting.
       assert.isFalse(yield* Effect.promise(() => serviceLauncherIsServing(root)));
+      // The desktop app frees the home to install an update and claims it again on reopening.
+      const updateMarkerPath = path.join(root, "runtime", "desktop-update-in-progress");
+      const updating = Promise.withResolvers<void>();
+      logLines.push((line) => {
+        if (line.includes("installing an update")) updating.resolve();
+      });
+      // Fixed epochs: the marker is live from the start of time until the far future.
+      yield* fs.writeFileString(
+        updateMarkerPath,
+        JSON.stringify({ startedAt: 0, expiresAt: 8_640_000_000_000_000 }),
+      );
       otherOwner.close();
+      const first = yield* Effect.promise(() =>
+        Promise.race([
+          updating.promise.then(() => "waiting" as const),
+          owned.promise.then(() => "started" as const),
+        ]),
+      );
+      assert.strictEqual(first, "waiting", "started the server during the desktop update");
+      assert.strictEqual(spawnCount, 1);
+      assert.isFalse(yield* Effect.promise(() => serviceLauncherIsServing(root)));
+      // The update ran past its lifetime without the app reopening.
+      yield* fs.writeFileString(updateMarkerPath, JSON.stringify({ startedAt: 0, expiresAt: 1 }));
       yield* Effect.promise(() => owned.promise);
       assert.isTrue(yield* Effect.promise(() => serviceLauncherIsServing(root)));
       yield* Effect.promise(() => launcher.stop("SIGTERM"));
